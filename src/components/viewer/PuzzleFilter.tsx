@@ -2,15 +2,18 @@
 
 import React, { useEffect, useState } from "react";
 import type { ThemeOption } from "@/components/common/puzzleRepository";
+import { getThemeLabel } from "@/components/viewer/themeLabels";
 
 export interface PuzzleFilters {
   minRating: number | null;
   maxRating: number | null;
   themes: string[];
+  excludeThemes: string[];
 }
 
 interface PuzzleFilterProps {
   onApply: (filters: PuzzleFilters) => void;
+  fixedExcludeThemes?: string[];
 }
 
 const inputStyle: React.CSSProperties = {
@@ -33,17 +36,28 @@ const chipStyle: React.CSSProperties = {
   fontSize: "13px",
 };
 
-export default function PuzzleFilter({ onApply }: PuzzleFilterProps) {
+export default function PuzzleFilter({ onApply, fixedExcludeThemes = [] }: PuzzleFilterProps) {
   const [availableThemes, setAvailableThemes] = useState<ThemeOption[]>([]);
   const [draftMin, setDraftMin] = useState("");
   const [draftMax, setDraftMax] = useState("");
   const [draftThemes, setDraftThemes] = useState<string[]>([]);
-  const [applied, setApplied] = useState<PuzzleFilters>({ minRating: null, maxRating: null, themes: [] });
+  const [applied, setApplied] = useState<PuzzleFilters>({
+    minRating: null,
+    maxRating: null,
+    themes: [],
+    excludeThemes: [...fixedExcludeThemes],
+  });
 
   useEffect(() => {
     fetch('/api/puzzles?distinctThemes=true')
       .then((r) => r.json())
-      .then((data) => setAvailableThemes(data.themes ?? []))
+      .then((data) => {
+        const themes: ThemeOption[] = (data.themes ?? []).map((theme: ThemeOption) => ({
+          ...theme,
+          label: getThemeLabel(theme.slug, theme.label),
+        }));
+        setAvailableThemes(themes.sort((a, b) => a.label.localeCompare(b.label)));
+      })
       .catch(() => {});
   }, []);
 
@@ -62,6 +76,7 @@ export default function PuzzleFilter({ onApply }: PuzzleFilterProps) {
       minRating: draftMin !== "" ? parseInt(draftMin, 10) : null,
       maxRating: draftMax !== "" ? parseInt(draftMax, 10) : null,
       themes: draftThemes,
+      excludeThemes: [...new Set(fixedExcludeThemes)],
     };
     setApplied(filters);
     onApply(filters);
@@ -71,7 +86,12 @@ export default function PuzzleFilter({ onApply }: PuzzleFilterProps) {
     setDraftMin("");
     setDraftMax("");
     setDraftThemes([]);
-    const empty: PuzzleFilters = { minRating: null, maxRating: null, themes: [] };
+    const empty: PuzzleFilters = {
+      minRating: null,
+      maxRating: null,
+      themes: [],
+      excludeThemes: [...new Set(fixedExcludeThemes)],
+    };
     setApplied(empty);
     onApply(empty);
   };

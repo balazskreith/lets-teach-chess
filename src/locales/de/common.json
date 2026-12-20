@@ -5,7 +5,9 @@
   },
   "tabs": {
     "play": "Gegen Stockfish spielen",
-    "viewer": "PGN-Betrachter",
+    "viewer": "Taktik",
+    "tactics": "Taktik",
+    "blindTactics": "Blind-Taktik",
     "greatGames": "Große Spiele",
     "manager": "Puzzle-Manager"
   },

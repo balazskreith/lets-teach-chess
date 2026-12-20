@@ -5,7 +5,9 @@
   },
   "tabs": {
     "play": "Graj ze Stockfish",
-    "viewer": "Przeglądarka PGN",
+    "viewer": "Taktyka",
+    "tactics": "Taktyka",
+    "blindTactics": "Taktyka w ciemno",
     "greatGames": "Wielkie Partie",
     "manager": "Menedżer Łamigłówek"
   },

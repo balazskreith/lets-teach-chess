@@ -1,4 +1,5 @@
 import { connectToDatabase } from '../services/mongodb';
+import { ensurePuzzleIndexes } from '../components/common/puzzleRepository';
 
 let isInitialized = false;
 
@@ -36,6 +37,10 @@ export async function initializeDatabase() {
       await db.createCollection('famousgames');
       console.log('Created "famousgames" collection');
     }
+
+    void ensurePuzzleIndexes().catch((error) => {
+      console.error('Failed to ensure puzzle indexes:', error);
+    });
 
     console.log('Database "chessmongo" and collections initialized successfully');
     isInitialized = true;

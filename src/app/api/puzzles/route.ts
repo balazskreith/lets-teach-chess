@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { findPuzzles, getDistinctThemes, insertPuzzle } from '@/components/common/puzzleRepository';
+import { findPuzzles, getDistinctThemes, insertPuzzle, PuzzleCursor } from '@/components/common/puzzleRepository';
 
 // FEN: piece placement / active color / castling / en passant / halfmove / fullmove
 const FEN_REGEX = /^[rnbqkpRNBQKP1-8\/]{1,71}\s[bw]\s[KQkq\-]{1,4}\s[a-h1-8\-]{1,2}\s\d{1,3}\s\d{1,4}$/;
@@ -11,6 +11,7 @@ const MAX_TAGS = 20;
 const MAX_BODY_BYTES = 50_000;
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 6;
+const MAX_CURSOR_LENGTH = 512;
 
 function isPlainString(value: unknown): value is string {
   return typeof value === 'string';
@@ -19,6 +20,30 @@ function isPlainString(value: unknown): value is string {
 /** Reject any string that starts with $ (MongoDB operator injection guard) */
 function isSafeString(value: string): boolean {
   return !value.trimStart().startsWith('$');
+}
+
+function parseCursor(value: string | null): PuzzleCursor | undefined | null {
+  if (value === null) return undefined;
+  if (value.length === 0 || value.length > MAX_CURSOR_LENGTH || !/^[A-Za-z0-9_-]+$/.test(value)) {
+    return null;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    const cursor = parsed as Record<string, unknown>;
+    if (
+      (cursor.r !== null && (typeof cursor.r !== 'number' || !Number.isFinite(cursor.r))) ||
+      typeof cursor.id !== 'string' || cursor.id.length === 0 || cursor.id.length > 100 ||
+      typeof cursor.oid !== 'boolean'
+    ) {
+      return null;
+    }
+    if (cursor.oid && !/^[a-fA-F0-9]{24}$/.test(cursor.id)) return null;
+    return { r: cursor.r as number | null, id: cursor.id, oid: cursor.oid };
+  } catch {
+    return null;
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -92,7 +117,10 @@ export async function GET(request: NextRequest) {
 
     const tag = searchParams.get('tag');
     const themes = searchParams.getAll('theme').filter(Boolean);
-    console.log('[GET /api/puzzles] url:', request.url, 'themes raw:', searchParams.getAll('theme'), 'themes filtered:', themes);
+    const excludeThemes = searchParams.getAll('excludeTheme').filter(Boolean);
+    if (process.env.NODE_ENV === 'development') {
+      console.log('[GET /api/puzzles] url:', request.url, 'themes:', themes);
+    }
 
     if (tag !== null && !TAG_REGEX.test(tag)) {
       return NextResponse.json({ error: 'Invalid tag parameter' }, { status: 400 });
@@ -102,11 +130,16 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Invalid theme parameter' }, { status: 400 });
       }
     }
+    if (excludeThemes.length > MAX_TAGS || excludeThemes.some((theme) => !TAG_REGEX.test(theme))) {
+      return NextResponse.json({ error: 'Invalid excludeTheme parameter' }, { status: 400 });
+    }
 
     const rawMinRating = searchParams.get('minRating');
     const rawMaxRating = searchParams.get('maxRating');
+    const rawMinMoves = searchParams.get('minMoves');
     const minRating = rawMinRating !== null ? parseInt(rawMinRating, 10) : null;
     const maxRating = rawMaxRating !== null ? parseInt(rawMaxRating, 10) : null;
+    const minMoves = rawMinMoves !== null && /^\d+$/.test(rawMinMoves) ? Number(rawMinMoves) : null;
 
     if (minRating !== null && !Number.isFinite(minRating)) {
       return NextResponse.json({ error: 'Invalid minRating parameter' }, { status: 400 });
@@ -114,19 +147,38 @@ export async function GET(request: NextRequest) {
     if (maxRating !== null && !Number.isFinite(maxRating)) {
       return NextResponse.json({ error: 'Invalid maxRating parameter' }, { status: 400 });
     }
+    if (rawMinMoves !== null && (minMoves === null || minMoves < 1 || minMoves > 30)) {
+      return NextResponse.json({ error: 'Invalid minMoves parameter' }, { status: 400 });
+    }
 
     const rawPage = parseInt(searchParams.get('page') ?? '0', 10);
     const rawLimit = parseInt(searchParams.get('limit') ?? String(DEFAULT_LIMIT), 10);
     const page = Number.isFinite(rawPage) && rawPage >= 0 ? rawPage : 0;
     const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, MAX_LIMIT) : DEFAULT_LIMIT;
+    const cursor = parseCursor(searchParams.get('cursor'));
+    if (cursor === null) {
+      return NextResponse.json({ error: 'Invalid cursor parameter' }, { status: 400 });
+    }
+    const withTotal = searchParams.get('withTotal') === '1';
+    const random = searchParams.get('random') === '1';
 
-    const { puzzles, total } = await findPuzzles(
-      { tag: tag ?? undefined, themes: themes.length > 0 ? themes : undefined, minRating, maxRating },
+    const { puzzles, total, nextCursor } = await findPuzzles(
+      {
+        tag: tag ?? undefined,
+        themes: themes.length > 0 ? themes : undefined,
+        excludeThemes: excludeThemes.length > 0 ? excludeThemes : undefined,
+        minRating,
+        maxRating,
+        minSolverMoves: minMoves ?? undefined,
+      },
       page,
-      limit
+      limit,
+      cursor ?? undefined,
+      withTotal,
+      random
     );
 
-    return NextResponse.json({ success: true, puzzles, total, page, limit }, { status: 200 });
+    return NextResponse.json({ success: true, puzzles, total, nextCursor, page, limit }, { status: 200 });
   } catch (error) {
     console.error('Error fetching puzzles:', error);
     return NextResponse.json({ error: 'Failed to fetch puzzles' }, { status: 500 });
